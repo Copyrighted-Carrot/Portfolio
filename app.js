@@ -576,11 +576,16 @@
     document.body.classList.toggle('still',!moving);
     const b=$('#motion-toggle');b.textContent=moving?'Motion on':'Motion off';b.setAttribute('aria-pressed',String(moving));b.setAttribute('aria-label',moving?'Pause ambient motion':'Enable ambient motion');
   }
-  $('#motion-toggle').addEventListener('click',()=>{moving=!moving;storage.set('motion',moving);applyMotion();requestPaint();});
-  reduced.addEventListener('change',()=>{if(reduced.matches){moving=false;applyMotion();requestPaint();}});
+  $('#motion-toggle').addEventListener('click',()=>{moving=!moving;storage.set('motion',moving);applyMotion();onScroll();requestPaint();});
+  reduced.addEventListener('change',()=>{if(reduced.matches){moving=false;applyMotion();onScroll();requestPaint();}});
 
   const canvas=$('#ocean'),ctx=canvas.getContext('2d');
-  let width=0,height=0,raf=0,lastFrame=0,ambientTime=0,scrollFrame=0;
+  // A native CSS scroll timeline keeps the fixed reef in lockstep with the
+  // browser's scrolling compositor. Safari/Firefox versions without support
+  // still get the original parallax via a direct (no extra rAF) fallback.
+  const environment=$('.environment');
+  const nativeReefScroll=typeof CSS!=='undefined' && CSS.supports('animation-timeline: scroll(root block)') && CSS.supports('animation-range: 0% 20%');
+  let width=0,height=0,canvasDpr=0,raf=0,lastFrame=0,ambientTime=0,scrollableDistance=1;
   let pointer={x:.5,y:.5},scrollProgress=0;
   const particles=Array.from({length:48},(_,i)=>({x:((i*173.71)%997)/997,y:((i*231.73)%991)/991,r:.4+(i%4)*.28,velocity:.02+(i%5)*.009}));
   const marineSpecies={},fishArt=JSON.parse($('#embedded-fish').textContent);
@@ -602,11 +607,39 @@
     {species:'butterflyfish',x:.99,y:.16,size:58,speed:.0023,d:-1,alpha:.96,beat:11}
   ];
   const bubbles=Array.from({length:9},(_,i)=>({x:.68+(i%4)*.08,y:i/9,r:1.1+(i%3)*.7}));
-  function resize(){width=window.innerWidth;height=window.innerHeight;const dpr=Math.min(window.devicePixelRatio||1,1.5);canvas.width=width*dpr;canvas.height=height*dpr;if(ctx)ctx.setTransform(dpr,0,0,dpr,0,0);requestPaint();onScroll();}
+  function syncScrollMetrics(){
+    // Recalculate the percentage stops only when layout dimensions change.
+    // These stops reproduce the former min(scrollY * .12, 80) and
+    // min(scrollY / viewportHeight * .13, .42) curves exactly.
+    scrollableDistance=Math.max(1,document.documentElement.scrollHeight-document.documentElement.clientHeight);
+    if(nativeReefScroll){
+      const driftEnd=Math.min(scrollableDistance,80/.12);
+      const darknessEnd=Math.min(scrollableDistance,height*.42/.13);
+      environment.style.setProperty('--reef-drift-end',(driftEnd/scrollableDistance*100).toFixed(6)+'%');
+      environment.style.setProperty('--reef-darkness-end',(darknessEnd/scrollableDistance*100).toFixed(6)+'%');
+      environment.style.setProperty('--reef-drift-distance',(-Math.min(80,scrollableDistance*.12))+'px');
+      environment.style.setProperty('--reef-darkness-maximum',Math.min(.42,scrollableDistance/Math.max(height,1)*.13).toFixed(6));
+    }
+    onScroll();
+  }
+  function resize(){
+    const nextWidth=window.innerWidth,nextHeight=window.innerHeight;
+    const dpr=Math.min(window.devicePixelRatio||1,1.5);
+    // Android browser chrome expands/collapses while scrolling. Do not
+    // repeatedly reallocate the full-DPR canvas for those height-only changes.
+    // A true layout resize still redraws at the original full quality.
+    if(nextWidth===width&&nextWidth<=760&&Math.abs(nextHeight-height)<160&&dpr===canvasDpr){syncScrollMetrics();return;}
+    if(nextWidth===width&&nextHeight===height&&dpr===canvasDpr){syncScrollMetrics();return;}
+    width=nextWidth;height=nextHeight;canvasDpr=dpr;
+    canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);
+    if(ctx)ctx.setTransform(dpr,0,0,dpr,0,0);
+    requestPaint();syncScrollMetrics();
+  }
   function paint(time) {
     raf=0;if(!ctx)return;
     if(document.hidden)return;
-    if(moving && time-lastFrame<32){raf=requestAnimationFrame(paint);return;}
+    // Paint at the display's own refresh cadence; the old 32ms limiter
+    // made moving fish visibly jump between frames during a fast scroll.
     const delta=Math.min((time-lastFrame)/1000,.1);lastFrame=time;if(moving)ambientTime+=delta;
     ctx.clearRect(0,0,width,height);
     particles.forEach(p=>{
@@ -633,14 +666,23 @@
   }
   function requestPaint(){if(!raf)raf=requestAnimationFrame(paint);}
   function onScroll(){
-    if(scrollFrame)return;
-    scrollFrame=requestAnimationFrame(()=>{
-      scrollFrame=0;scrollProgress=Math.max(0,Math.min(1,window.scrollY/Math.max(1,document.documentElement.scrollHeight-height)));
-      document.documentElement.style.setProperty('--bg-y',moving?(-Math.min(window.scrollY*.12,80))+'px':'0px');
-      document.documentElement.style.setProperty('--ocean-darkness',Math.min(window.scrollY/height*.13,.42).toFixed(3));
-    });
+    scrollProgress=Math.max(0,Math.min(1,window.scrollY/scrollableDistance));
+    if(!nativeReefScroll){
+      // Compatibility fallback: update within this scroll event instead of
+      // queueing an extra frame behind the native scroll movement.
+      environment.style.setProperty('--bg-y',moving?(-Math.min(window.scrollY*.12,80))+'px':'0px');
+      environment.style.setProperty('--ocean-darkness',Math.min(window.scrollY/Math.max(height,1)*.13,.42).toFixed(3));
+    }
   }
   window.addEventListener('scroll',onScroll,{passive:true});window.addEventListener('resize',resize);
+  // Fonts and dynamically loaded content can change the total scroll range.
+  // Only dimension changes trigger recalculation, never each scroll frame.
+  if('ResizeObserver' in window){
+    const metricsObserver=new ResizeObserver(syncScrollMetrics);
+    metricsObserver.observe($('main'));
+  }
+  document.fonts?.ready.then(syncScrollMetrics);
+  window.addEventListener('load',syncScrollMetrics,{once:true});
   window.addEventListener('pointermove',e=>{pointer={x:e.clientX/width,y:e.clientY/height};},{passive:true});
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden){cancelAnimationFrame(raf);raf=0;}

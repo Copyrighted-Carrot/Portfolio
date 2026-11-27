@@ -313,3 +313,54 @@ body.still .canopy-layer{animation-play-state:paused!important;will-change:auto}
 @keyframes sound-nudge{0%,100%{opacity:1}50%{opacity:.62}}
 @keyframes sound-ring{0%{transform:scale(.85);opacity:.55}70%,100%{transform:scale(1.18);opacity:0}}
 @media(prefers-reduced-motion:reduce){#sound-toggle.needs-gesture,#sound-toggle.needs-gesture:after{animation:none}}
+
+
+/* V5.1: keep mobile canvas compositing stable when the address bar resizes.
+   object-fit keeps sprite proportions intact during viewport-height changes. */
+#ocean{object-fit:cover}
+
+/* V5.1: on phones, place the maker signature AFTER education and the
+   Continuing to learn disclosure, matching the intended desktop reading order.
+   This changes only layout; all content, desktop sticky intro and links remain. */
+@media(max-width:760px){
+  .maker{display:flex;flex-direction:column;gap:0}
+  .maker-intro{display:contents}
+  .maker-intro>.underlined-link{align-self:flex-start}
+  .maker-record{order:1}
+  .maker-signature{order:2;max-width:100%;width:100%;margin-top:34px}
+}
+
+
+/* Scroll-synchronized ocean, without a JavaScript frame of parallax lag.
+   Keep the original reef pixels, brightness, kelp sway and 80px depth travel.
+   Scroll-driven transforms/opacity run on the browser's scroll timeline,
+   including while the compositor scrolls ahead of the JavaScript thread. */
+@keyframes ocean-reef-scroll {
+  from { transform:translate3d(0,0,0) scale(1.035); }
+  to   { transform:translate3d(0,var(--reef-drift-distance,-80px),0) scale(1.035); }
+}
+@keyframes ocean-depth-scroll {
+  from { opacity:0; }
+  to   { opacity:var(--reef-darkness-maximum,.42); }
+}
+@supports (animation-timeline: scroll(root block)) {
+  .environment > .reef-image,
+  .canopy-layer > .reef-image {
+    animation: ocean-reef-scroll 1s linear both;
+    animation-timeline: scroll(root block);
+    animation-range: 0% var(--reef-drift-end,20%);
+  }
+  .environment::after {
+    animation: ocean-depth-scroll 1s linear both;
+    animation-timeline: scroll(root block);
+    animation-range: 0% var(--reef-darkness-end,40%);
+    will-change:opacity;
+  }
+  /* Motion off still freezes the reef parallax, exactly as before.
+     Depth darkening remains scroll reactive in both modes. */
+  body.still .environment > .reef-image,
+  body.still .canopy-layer > .reef-image {
+    animation:none;
+    transform:translate3d(0,0,0) scale(1.035);
+  }
+}
