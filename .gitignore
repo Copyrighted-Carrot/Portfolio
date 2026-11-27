@@ -1,0 +1,11 @@
+# Local development and generated reports
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+node_modules/
+*.log
+/screenshots/
+/qa-output/
+/.env
+.env.*
